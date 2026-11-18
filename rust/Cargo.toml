@@ -1,0 +1,17 @@
+[package]
+name = "wiregui-rs"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+dirs = "7.0.0"
+eframe = "0.37.0"
+qrcode = "0.14.1"
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
+
+[profile.release]
+lto = true
+strip = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3.7", features = ["blocking"] }

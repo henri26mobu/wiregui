@@ -1,0 +1,58 @@
+# wiregui-rs
+
+Native Rust (egui) rewrite of WireGUI. Same config dir (`~/.config/wiregui/configurations`) and same polkit rule as the Electron version. Linux and macOS (no Windows).
+
+## Arch Linux
+
+### Build and install
+```bash
+sudo pacman -S --needed rust wireguard-tools polkit
+cargo build --release
+sudo install -Dm755 target/release/wiregui-rs /usr/local/bin/wiregui
+sudo install -Dm644 polkit/org.wiregui.toggle.policy /usr/share/polkit-1/actions/org.wiregui.toggle.policy
+```
+The polkit policy lets `pkexec wg-quick` ask for your password through the graphical prompt (without it, activating a tunnel fails).
+
+### Tray icon
+The tray uses StatusNotifierItem (works with waybar's `tray` module, KDE, GNOME with the AppIndicator extension). Without a tray host, closing the window quits the app.
+
+### Live stats (optional)
+`wg show` needs privileges. Pick one:
+```bash
+sudo setcap cap_net_admin+ep /usr/bin/wg                                        # simplest
+# or
+echo 'ALL ALL=(ALL) NOPASSWD: /usr/bin/wg' | sudo tee /etc/sudoers.d/wiregui && sudo chmod 0440 /etc/sudoers.d/wiregui
+```
+(The Electron version offered to write the sudoers file for you; this one does not.) The active tunnel is detected without privileges, only the live stats need this.
+
+### Tunnel won't activate / DNS broken (`resolvconf: signature mismatch`)
+When the `.conf` has a `DNS =` line, `wg-quick` calls `resolvconf`. Check what manages DNS:
+```bash
+readlink -f /etc/resolv.conf
+```
+
+**systemd-resolved** (`/run/systemd/resolve/stub-resolv.conf`): use systemd's `resolvconf`. `openresolv` is incompatible and causes `signature mismatch`.
+```bash
+sudo pacman -Rdd openresolv              # only if installed
+sudo pacman -S systemd-resolvconf
+```
+Check with the tunnel up: `resolvectl dns` lists the `.conf` DNS on the tunnel interface.
+
+**NetworkManager without systemd-resolved** (`/etc/resolv.conf` is a regular file): use `openresolv`.
+```bash
+sudo pacman -S openresolv
+sudo tee /etc/NetworkManager/conf.d/rc-manager.conf << 'END'
+[main]
+rc-manager=resolvconf
+END
+sudo ln -sf /run/resolvconf/resolv.conf /etc/resolv.conf
+sudo resolvconf -u
+sudo systemctl restart NetworkManager
+```
+
+## macOS (untested)
+```bash
+brew install wireguard-tools bash   # wg-quick needs bash >= 4
+cargo build --release
+```
+Activating a tunnel shows the standard administrator password prompt (osascript). No tray icon yet: closing the window quits the app. Live stats need `echo 'ALL ALL=(ALL) NOPASSWD: /opt/homebrew/bin/wg' | sudo tee /etc/sudoers.d/wiregui` (use `/usr/local/bin/wg` on Intel).
