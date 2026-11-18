@@ -1,5 +1,5 @@
 // WireGUI in Rust: same config dir and polkit rule as the Electron version.
-// Unix only: Linux (pkexec, ksni tray) and macOS (osascript, no tray yet). shortcut: Windows not ported, needs the wireguard.exe service flow.
+// Unix only: Linux (pkexec, ksni tray) and macOS (osascript, no tray yet).
 use eframe::egui::{self, Color32, RichText};
 mod tray;
 use std::{
