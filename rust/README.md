@@ -14,15 +14,16 @@ sudo install -Dm644 polkit/org.wiregui.toggle.policy /usr/share/polkit-1/actions
 The polkit policy lets `pkexec wg-quick` ask for your password through the graphical prompt (without it, activating a tunnel fails).
 
 ### Tray icon
+On Wayland a window cannot be hidden, so closing it quits the app (active tunnels stay up).
 The tray uses StatusNotifierItem (works with waybar's `tray` module, KDE, GNOME with the AppIndicator extension). Without a tray host, closing the window quits the app.
 
 ### Live stats (optional)
-`wg show` needs privileges. Pick one:
+`wg show` needs privileges. This lets your user, and only your user, run exactly `wg show` as root (private keys stay hidden):
 ```bash
-sudo setcap cap_net_admin+ep /usr/bin/wg                                        # simplest
-# or
-echo 'ALL ALL=(ALL) NOPASSWD: /usr/bin/wg' | sudo tee /etc/sudoers.d/wiregui && sudo chmod 0440 /etc/sudoers.d/wiregui
+echo "$USER ALL=(root) NOPASSWD: /usr/bin/wg show" | sudo tee /etc/sudoers.d/wiregui && sudo chmod 0440 /etc/sudoers.d/wiregui
 ```
+Do not use `setcap cap_net_admin` on `wg`: every local user could then reconfigure your tunnels. If you set it before, remove it with `sudo setcap -r /usr/bin/wg`.
+
 (The Electron version offered to write the sudoers file for you; this one does not.) The active tunnel is detected without privileges, only the live stats need this.
 
 ### Tunnel won't activate / DNS broken (`resolvconf: signature mismatch`)
@@ -55,4 +56,4 @@ sudo systemctl restart NetworkManager
 brew install wireguard-tools bash   # wg-quick needs bash >= 4
 cargo build --release
 ```
-Activating a tunnel shows the standard administrator password prompt (osascript). No tray icon yet: closing the window quits the app. Live stats need `echo 'ALL ALL=(ALL) NOPASSWD: /opt/homebrew/bin/wg' | sudo tee /etc/sudoers.d/wiregui` (use `/usr/local/bin/wg` on Intel).
+Activating a tunnel shows the standard administrator password prompt (osascript). No tray icon yet: closing the window quits the app. Live stats need `echo "$USER ALL=(root) NOPASSWD: /opt/homebrew/bin/wg show" | sudo tee /etc/sudoers.d/wiregui` (use `/usr/local/bin/wg` on Intel).

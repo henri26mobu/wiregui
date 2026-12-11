@@ -4,8 +4,9 @@ use eframe::egui::{self, Color32, RichText};
 mod tray;
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
-    path::PathBuf,
+    io::Write,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
     process::Command,
     sync::mpsc::{channel, Receiver, Sender},
     thread,
@@ -113,6 +114,21 @@ fn mask_secrets(text: &str) -> String {
         .join("\n")
 }
 
+// wg-quick runs these lines as root
+fn has_hooks(text: &str) -> bool {
+    text.lines().any(|l| {
+        let key = l.split('=').next().unwrap_or("").trim().to_ascii_lowercase();
+        matches!(key.as_str(), "preup" | "postup" | "predown" | "postdown")
+    })
+}
+
+// owner-only before the first byte is written, including when the file already exists
+fn write_private(p: &Path, text: &str) -> std::io::Result<()> {
+    let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(p)?;
+    f.set_permissions(fs::Permissions::from_mode(0o600))?;
+    f.write_all(text.as_bytes())
+}
+
 // ---------- app ----------
 
 #[derive(PartialEq, Clone)]
@@ -208,9 +224,7 @@ impl App {
     }
 
     fn write(&self, name: &str, text: &str) -> Result<(), String> {
-        let p = self.path(name);
-        fs::write(&p, text).map_err(|e| e.to_string())?;
-        fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())
+        write_private(&self.path(name), text).map_err(|e| e.to_string())
     }
 
     fn check(&self, name: &str, text: &str, own: Option<&str>) -> Result<(), String> {
@@ -290,6 +304,9 @@ impl App {
             }
             Msg::Notice(m, e) => self.notice(m, e),
             Msg::Imported(n, t) => {
+                if has_hooks(&t) {
+                    self.notice("Warning: this config runs commands as root (PreUp/PostUp/PreDown/PostDown). Check them before activating.", true);
+                }
                 self.page = Page::New;
                 self.loaded = Some(Page::New);
                 self.name = n;
@@ -332,8 +349,7 @@ impl App {
             let Some(f) = rfd::FileDialog::new().set_file_name(format!("{name}.conf")).add_filter("WireGuard Config", &["conf"]).save_file() else {
                 return Msg::Notice(String::new(), false);
             };
-            let r = fs::write(&f, text).and_then(|_| fs::set_permissions(&f, fs::Permissions::from_mode(0o600)));
-            match r {
+            match write_private(&f, &text) {
                 Ok(_) => Msg::Notice(format!("Exported to {}", f.display()), false),
                 Err(e) => Msg::Notice(format!("Export failed: {e}"), true),
             }
@@ -499,8 +515,10 @@ impl eframe::App for App {
         while let Ok(m) = self.rx.try_recv() {
             self.handle(m, &ctx);
         }
-        // close button hides to tray, unless there is no tray or we are quitting
-        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && self.tray.is_some() {
+        // close button hides to tray, unless there is no tray or we are quitting.
+        // shortcut: Wayland cannot hide a window, so closing quits there; keeping the tray needs the window to be recreated.
+        let can_hide = self.tray.is_some() && std::env::var_os("WAYLAND_DISPLAY").is_none_or(|v| v.is_empty());
+        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && can_hide {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
@@ -577,6 +595,23 @@ mod tests {
         assert!(valid_name("").is_err());
         assert!(valid_name("../etc/x").is_err());
         assert!(valid_name("0123456789abcdef").is_err());
+    }
+
+    #[test]
+    fn hooks() {
+        assert!(has_hooks("[Interface]\n postUP = id"));
+        assert!(!has_hooks("[Interface]\n# PostUp = id\nAddress = 10.0.0.2/32"));
+    }
+
+    #[test]
+    fn private_files() {
+        let p = std::env::temp_dir().join(format!("wiregui-test-{}", std::process::id()));
+        fs::write(&p, "old and longer").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
+        write_private(&p, "new").unwrap();
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::read_to_string(&p).unwrap(), "new");
+        fs::remove_file(p).unwrap();
     }
 
     #[test]
