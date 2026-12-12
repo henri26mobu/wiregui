@@ -22,7 +22,7 @@ What actually happened.
 
 ## Environment
 - OS: (e.g. Ubuntu 24.04, macOS 14)
-- WireGUI version: (e.g. v1.8.6)
+- WireGUI version: (e.g. 2.0.0)
 - WireGuard version: (`wg --version`)
 
 ## Logs / Screenshots

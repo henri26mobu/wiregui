@@ -1,10 +1,31 @@
-# WireGUI
+<p align="center"><img width="300" src="https://i.imgur.com/9UGXWYE.png" alt="WireGUI logo"></p>
+<h1 align="center">WireGUI</h1>
+<p align="center">A native <a href="https://www.wireguard.com/">WireGuard</a> interface written in Rust, for Linux and macOS</p>
+<p align="center">
+  <img src="https://img.shields.io/badge/Rust-egui-000000?style=flat-square&logo=rust" alt="Rust">
+  <img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey?style=flat-square" alt="Platform">
+  <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="License"></a>
+</p>
+<p align="center"><a href="README-FR.md">🇫🇷 Version française</a></p>
 
-A native Rust (egui) interface for [WireGuard](https://www.wireguard.com/), for Linux and macOS (no Windows).
+Fork of [Devsfy/wiregui](https://github.com/Devsfy/wiregui). Version 2.0.0 is a full rewrite in Rust: no more Electron or Node.
 
-Fork of [Devsfy/wiregui](https://github.com/Devsfy/wiregui). Since 2.0.0 it no longer uses Electron; tunnels stay in `~/.config/wiregui/configurations`.
+## Features
+
+- Activate and deactivate tunnels, from the window or the tray icon (Linux)
+- Create, edit, import and delete tunnels
+- Private keys hidden by default
+- Export as `.conf`, or as a QR code for a phone
+- Live stats of the active tunnel (optional, see below)
+
+Tunnels are stored in `~/.config/wiregui/configurations`, as before. There is no prebuilt 2.0.0 package: build from source. The packages on the Releases page up to 1.8.6 are the old Electron app.
 
 ## Arch Linux
+
+```bash
+git clone https://github.com/henri26mobu/wiregui.git
+cd wiregui
+```
 
 ### Build and install
 ```bash
@@ -59,6 +80,9 @@ brew install wireguard-tools bash   # wg-quick needs bash >= 4
 cargo build --release
 ```
 Activating a tunnel shows the standard administrator password prompt (osascript). No tray icon yet: closing the window quits the app. Live stats need `echo "$USER ALL=(root) NOPASSWD: /opt/homebrew/bin/wg show" | sudo tee /etc/sudoers.d/wiregui` (use `/usr/local/bin/wg` on Intel).
+
+## Upgrading from 1.x
+The Electron app could write `/etc/sudoers.d/wiregui` allowing **every user** to run `wg` as root. If `sudo cat /etc/sudoers.d/wiregui` shows `ALL ALL=`, replace it with the per-user line above.
 
 ## License
 
