@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.0.0] - 2026-12-12
+### Changed
+- Rewritten in Rust (egui). Electron, Node and the `.deb`, `.rpm`, `.AppImage` and `.dmg` packages are gone.
+- Live stats need a manual sudoers line (see README); the app no longer writes it.
+
 ## [1.8.6] - 2026-03-01
 ### Added
 - macOS support: Intel (x64) and Apple Silicon (arm64)
