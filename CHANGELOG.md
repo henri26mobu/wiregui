@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.1.0] - 2026-12-13
+### Added
+- Design of the 1.8.6 version (glass and classic themes, floating sidebar, dragon).
+- Dark / light mode button next to the theme button.
+
 ## [2.0.0] - 2026-12-12
 ### Changed
 - Rewritten in Rust (egui). Electron, Node and the `.deb`, `.rpm`, `.AppImage` and `.dmg` packages are gone.

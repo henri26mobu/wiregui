@@ -1,7 +1,9 @@
 // WireGUI in Rust: same config dir and polkit rule as the Electron version.
 // Unix only: Linux (pkexec, ksni tray) and macOS (osascript, no tray yet).
 use eframe::egui::{self, Color32, RichText};
+mod theme;
 mod tray;
+use theme::Theme;
 use std::{
     fs,
     io::Write,
@@ -13,7 +15,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const ORANGE: Color32 = Color32::from_rgb(0xFF, 0x6C, 0x0E);
 
 enum Msg {
     Active(String),
@@ -158,6 +159,8 @@ struct App {
     tray: Option<tray::Handle>,
     quitting: bool,
     busy: bool,
+    theme: Theme,
+    dragon: Option<egui::TextureHandle>,
 }
 
 impl App {
@@ -167,9 +170,9 @@ impl App {
         let (tx, rx) = channel();
         let ctx = cc.egui_ctx.clone();
 
-        let mut vis = egui::Visuals::dark();
-        vis.selection.bg_fill = ORANGE;
-        ctx.set_visuals(vis);
+        let theme = Theme::parse(&fs::read_to_string(dir.with_file_name("theme")).unwrap_or_default());
+        theme.apply(&ctx);
+        let dragon = theme::dragon(&ctx);
 
         // background poller: active tunnel + stats every 2s
         let (ptx, pctx) = (tx.clone(), ctx.clone());
@@ -188,7 +191,7 @@ impl App {
         let mut app = App {
             dir, tunnels: vec![], active: String::new(), page: Page::Home, loaded: None, name: String::new(),
             text: String::new(), orig_text: String::new(), hide: true, stats: String::new(), toast: None,
-            confirm_delete: false, qr: None, rx, tx, ctx, tray, quitting: false, busy: false,
+            confirm_delete: false, qr: None, rx, tx, ctx, tray, quitting: false, busy: false, theme, dragon,
         };
         app.refresh();
         if sh("wg", &["--version"]).is_err() {
@@ -254,6 +257,14 @@ impl App {
             })));
             ctx.request_repaint();
         });
+    }
+
+    fn set_theme(&mut self, t: Theme) {
+        self.theme = t;
+        t.apply(&self.ctx);
+        if let Err(e) = fs::write(self.dir.with_file_name("theme"), t.serialize()) {
+            self.notice(format!("Could not save theme: {e}"), true);
+        }
     }
 
     fn select(&mut self, p: Page) {
@@ -359,12 +370,18 @@ impl App {
     // ---------- pages ----------
 
     fn home(&self, ui: &mut egui::Ui) {
-        ui.add_space(120.0);
+        let p = self.theme.palette();
+        let side = (ui.available_width().min(ui.available_height()) * 0.4).min(300.0);
+        ui.add_space((ui.available_height() - side - 90.0).max(0.0) / 2.0);
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new("Wire GUI").size(32.0).color(ORANGE));
-            ui.add_space(16.0);
-            ui.label("Click \"New Tunnel\" to add a new tunnel");
-            ui.label("Click an existing tunnel to open it");
+            if let Some(d) = &self.dragon {
+                let tint = Color32::WHITE.gamma_multiply(if self.theme.classic { 0.5 } else { 0.25 });
+                ui.add(egui::Image::new((d.id(), egui::vec2(side, side))).tint(tint));
+            }
+            ui.add_space(32.0);
+            ui.label(RichText::new("Click \"New Tunnel\" to add a new tunnel").color(p.weak));
+            ui.add_space(12.0);
+            ui.label(RichText::new("Click an existing tunnel to open it").color(p.weak));
         });
     }
 
@@ -395,7 +412,7 @@ impl App {
         });
         if self.confirm_delete {
             ui.horizontal(|ui| {
-                ui.colored_label(Color32::LIGHT_RED, "Delete this tunnel? This cannot be undone.");
+                ui.colored_label(self.theme.palette().red, "Delete this tunnel? This cannot be undone.");
                 if ui.button("Delete").clicked() {
                     self.delete(existing.as_deref().unwrap());
                 }
@@ -430,15 +447,16 @@ impl App {
             }
         }
         ui.add_space(8.0);
+        let p = self.theme.palette();
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let dirty = self.name != existing.clone().unwrap_or_default() || self.text != self.orig_text;
-                if ui.add_enabled(is_new && !self.name.is_empty() && !self.text.is_empty() || !is_new && dirty, egui::Button::new("Save").fill(Color32::from_rgb(0x2E, 0x7D, 0x32))).clicked() {
+                if ui.add_enabled(is_new && !self.name.is_empty() && !self.text.is_empty() || !is_new && dirty, egui::Button::new(RichText::new("Save").color(p.green)).fill(p.green.gamma_multiply(0.16)).corner_radius(self.pill())).clicked() {
                     self.save(existing.clone());
                 }
                 if let Some(n) = &existing {
                     let label = if *n == self.active { "Deactivate" } else { "Activate" };
-                    if ui.add_enabled(!self.busy, egui::Button::new(label).fill(ORANGE)).clicked() {
+                    if ui.add_enabled(!self.busy, egui::Button::new(RichText::new(label).color(p.ink_text)).fill(p.ink).corner_radius(self.pill())).clicked() {
                         self.toggle(n.clone());
                     }
                 }
@@ -447,6 +465,10 @@ impl App {
                 }
             });
         });
+    }
+
+    fn pill(&self) -> u8 {
+        if self.theme.classic { 4 } else { 255 }
     }
 
     fn stats_box(&self, ui: &mut egui::Ui) {
@@ -524,34 +546,75 @@ impl eframe::App for App {
         }
         self.load_page();
 
-        egui::Panel::left("side").exact_size(200.0).show(ui, |ui| {
-            ui.add_space(6.0);
-            if ui.add_sized([ui.available_width(), 28.0], egui::Button::new("New Tunnel").fill(ORANGE)).clicked() {
+        let p = self.theme.palette();
+        theme::background(ui.painter(), ui.max_rect(), &p);
+        let glass = egui::Frame::new().fill(p.panel).stroke((1.0, p.line));
+        let side = if self.theme.classic { glass.inner_margin(12) } else { glass.inner_margin(14).outer_margin(12).corner_radius(22) };
+
+        egui::Panel::left("side").exact_size(if self.theme.classic { 250.0 } else { 270.0 }).resizable(false).show_separator_line(false).frame(side).show(ui, |ui| {
+            let new = egui::Button::new(RichText::new("➕  New Tunnel").color(p.ink_text)).fill(p.ink).corner_radius(self.pill());
+            if ui.add_sized([ui.available_width(), 32.0], new).clicked() {
                 self.select(Page::New);
             }
-            ui.separator();
-            for n in self.tunnels.clone() {
-                let on = n == self.active;
-                let label = if on { RichText::new(format!("● {n}")).color(ORANGE) } else { RichText::new(&n) };
-                if ui.selectable_label(self.page == Page::Tunnel(n.clone()), label).clicked() {
-                    self.select(Page::Tunnel(n));
+            ui.add_space(20.0);
+            ui.label(RichText::new("TUNNELS").small().strong().color(p.weak));
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical().max_height((ui.available_height() - 36.0).max(0.0)).auto_shrink(false).show(ui, |ui| {
+                for n in self.tunnels.clone() {
+                    let dot = if n == self.active { p.green } else { p.weak.gamma_multiply(0.6) };
+                    let selected = self.page == Page::Tunnel(n.clone());
+                    let row = egui::Button::new(("     ", RichText::new(&n).color(p.text)))
+                        .fill(if selected { p.hover } else { Color32::TRANSPARENT })
+                        .min_size(egui::vec2(ui.available_width(), 40.0))
+                        .right_text("");
+                    let r = ui.add(row);
+                    ui.painter().circle_filled(r.rect.left_center() + egui::vec2(14.0, 0.0), 4.0, dot);
+                    if r.clicked() {
+                        self.select(Page::Tunnel(n));
+                    }
                 }
-            }
+            });
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).small().color(p.weak));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let mut t = self.theme;
+                        if ui.button("🎨").on_hover_text(if t.classic { "Thème verre" } else { "Thème classique" }).clicked() {
+                            t.classic = !t.classic;
+                        }
+                        if ui.button(if t.light { "🌙" } else { "☀" }).on_hover_text(if t.light { "Mode sombre" } else { "Mode clair" }).clicked() {
+                            t.light = !t.light;
+                        }
+                        if t != self.theme {
+                            self.set_theme(t);
+                        }
+                    });
+                });
+            });
         });
 
-        egui::Panel::bottom("toast").show(ui, |ui| {
+        let bare = egui::Frame::new().inner_margin(12);
+        egui::Panel::bottom("toast").show_separator_line(false).frame(bare).show(ui, |ui| {
             if let Some((m, err, t)) = &self.toast {
                 if t.elapsed() < Duration::from_secs(5) {
-                    ui.colored_label(if *err { Color32::LIGHT_RED } else { ORANGE }, m);
+                    ui.colored_label(if *err { p.red } else { p.text }, m);
                     ctx.request_repaint_after(Duration::from_secs(1));
                 }
             }
         });
 
-        egui::CentralPanel::default().show(ui, |ui| match self.page.clone() {
-            Page::Home => self.home(ui),
-            Page::New => self.form(ui, None),
-            Page::Tunnel(n) => self.form(ui, Some(n)),
+        egui::CentralPanel::default().frame(bare).show(ui, |ui| {
+            let existing = match self.page.clone() {
+                Page::Home => return self.home(ui),
+                Page::New => None,
+                Page::Tunnel(n) => Some(n),
+            };
+            // centred 575px card
+            let mut r = ui.available_rect_before_wrap().shrink2(egui::vec2(0.0, 24.0));
+            r = egui::Rect::from_center_size(r.center(), egui::vec2(r.width().min(575.0), r.height()));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
+                glass.inner_margin(24).corner_radius(if self.theme.classic { 4 } else { 22 }).show(ui, |ui| self.form(ui, existing));
+            });
         });
 
         let mut open = self.qr.is_some();

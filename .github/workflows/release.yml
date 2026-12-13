@@ -2,27 +2,48 @@ name: Release
 
 on:
   push:
-    branches: [master]
     tags: ['v*']
-  pull_request:
 
 permissions:
   contents: write
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-22.04, name: linux-x64 }
+          - { os: macos-15-intel, name: macos-x64 }
+          - { os: macos-latest, name: macos-arm64 }
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test --locked
+      - name: Tag must match Cargo.toml
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: cargo test --release --locked
       - run: cargo build --release --locked
       - name: Package
-        if: startsWith(github.ref, 'refs/tags/')
         run: |
-          cp target/release/wiregui-rs wiregui
-          tar czf wiregui-linux-x86_64.tar.gz wiregui polkit README.md LICENSE.md
-      - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/')
-        run: gh release create "$GITHUB_REF_NAME" wiregui-linux-x86_64.tar.gz --generate-notes --verify-tag
+          d=wiregui-$GITHUB_REF_NAME-${{ matrix.name }}
+          mkdir -p $d/polkit
+          cp target/release/wiregui-rs $d/wiregui
+          cp README.md README-FR.md LICENSE.md $d/
+          cp polkit/*.policy $d/polkit/
+          tar czf $d.tar.gz $d
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: wiregui-*.tar.gz
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: sha256sum wiregui-*.tar.gz > SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" wiregui-*.tar.gz SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "WireGUI $GITHUB_REF_NAME" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
