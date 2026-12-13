@@ -22,6 +22,7 @@ env:
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { os: ubuntu-22.04, name: linux }
@@ -43,6 +44,8 @@ jobs:
         if: env.RELEASE == 'true'
         working-directory: app
         run: grep -qx "version = \"${TAG#v}\"" Cargo.toml
+      - if: matrix.name == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y desktop-file-utils rpm
       - name: Package
         if: env.RELEASE == 'true'
         working-directory: app
