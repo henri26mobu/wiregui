@@ -103,7 +103,7 @@ pub fn background(painter: &egui::Painter, r: egui::Rect, p: &Palette) {
 pub fn dragon(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     let i = eframe::icon_data::from_png_bytes(include_bytes!("assets/dragon.png")).ok()?;
     let mut px = i.rgba;
-    for c in px.chunks_exact_mut(4) {
+    for c in px.as_chunks_mut::<4>().0 {
         let g = ((c[0] as u32 * 30 + c[1] as u32 * 59 + c[2] as u32 * 11) / 100) as u8;
         c[..3].fill(g);
     }

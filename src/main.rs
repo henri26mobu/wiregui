@@ -2,6 +2,8 @@
 // Unix only: Linux (pkexec, ksni tray) and macOS (osascript, no tray yet).
 use eframe::egui::{self, Color32, RichText};
 mod icons;
+#[cfg(test)]
+mod tests_app;
 mod theme;
 mod tray;
 use icons::Icon;
@@ -40,24 +42,23 @@ fn sh(cmd: &str, args: &[&str]) -> Result<String, String> {
     }
 }
 
+// only tunnels this app manages: another WireGuard interface on the machine is none of its business
+fn ours(dir: &Path, names: impl Iterator<Item = String>) -> String {
+    names.into_iter().find(|n| dir.join(format!("{n}.conf")).exists()).unwrap_or_default()
+}
+
 // Linux: listing wireguard links needs no privileges (wg show needs CAP_NET_ADMIN).
 #[cfg(target_os = "linux")]
-fn active_tunnel() -> String {
-    sh("ip", &["-br", "link", "show", "type", "wireguard"])
-        .ok()
-        .and_then(|s| s.lines().next()?.split_whitespace().next().map(|n| n.split('@').next().unwrap_or(n).to_string()))
-        .unwrap_or_default()
+fn active_tunnel(dir: &Path) -> String {
+    let links = sh("ip", &["-br", "link", "show", "type", "wireguard"]).unwrap_or_default();
+    ours(dir, links.lines().filter_map(|l| Some(l.split_whitespace().next()?.split('@').next()?.to_string())))
 }
 
 // macOS: wg-quick leaves /var/run/wireguard/<name>.name while a tunnel is up.
 #[cfg(target_os = "macos")]
-fn active_tunnel() -> String {
-    fs::read_dir("/var/run/wireguard")
-        .into_iter()
-        .flatten()
-        .flatten()
-        .find_map(|e| e.file_name().to_string_lossy().strip_suffix(".name").map(String::from))
-        .unwrap_or_default()
+fn active_tunnel(dir: &Path) -> String {
+    let files = fs::read_dir("/var/run/wireguard").into_iter().flatten().flatten();
+    ours(dir, files.filter_map(|e| e.file_name().to_string_lossy().strip_suffix(".name").map(String::from)))
 }
 
 #[cfg(target_os = "linux")]
@@ -73,8 +74,11 @@ fn wg_quick(up: bool, path: &str) -> Result<String, String> {
     sh("osascript", &["-e", &script])
 }
 
-fn wg_show(name: &str) -> String {
-    sh("wg", &["show"]).or_else(|_| sh("sudo", &["-n", "wg", "show"])).unwrap_or_else(|_| sysfs_transfer(name))
+// shortcut: after one refusal sudo is not retried (each one is logged); a new sudoers rule needs an app restart.
+fn wg_show(name: &str, sudo: &mut bool) -> String {
+    sh("wg", &["show"])
+        .or_else(|e| if *sudo { sh("sudo", &["-n", "wg", "show"]).inspect_err(|_| *sudo = false) } else { Err(e) })
+        .unwrap_or_else(|_| sysfs_transfer(name))
 }
 
 // Linux, no privileges: rx/tx counters only (endpoint/handshake need wg show). shortcut: no sysfs on macOS, falls back to "unavailable".
@@ -103,33 +107,49 @@ fn valid_name(name: &str) -> Result<(), String> {
     }
 }
 
+// lowercased key and raw key of a "Key = value" line
+fn key(line: &str) -> (String, &str) {
+    let raw = line.split('=').next().unwrap_or("").trim();
+    (raw.to_ascii_lowercase(), raw)
+}
+
 fn mask_secrets(text: &str) -> String {
-    text.lines()
-        .map(|l| {
-            let key = l.split('=').next().unwrap_or("").trim().to_ascii_lowercase();
-            if l.contains('=') && (key == "privatekey" || key == "presharedkey") {
-                format!("{} = ****************************", l.split('=').next().unwrap().trim())
-            } else {
-                l.to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mask = |l: &str| match key(l) {
+        (k, raw) if l.contains('=') && (k == "privatekey" || k == "presharedkey") => format!("{raw} = ****************************"),
+        _ => l.to_string(),
+    };
+    text.lines().map(mask).collect::<Vec<_>>().join("\n")
 }
 
 // wg-quick runs these lines as root
-fn has_hooks(text: &str) -> bool {
-    text.lines().any(|l| {
-        let key = l.split('=').next().unwrap_or("").trim().to_ascii_lowercase();
-        matches!(key.as_str(), "preup" | "postup" | "predown" | "postdown")
-    })
+fn hooks(text: &str) -> String {
+    // read the key the way wg-quick does: bash drops NUL bytes, and everything from '#' on
+    let root = |l: &&str| {
+        let clean = l.replace('\0', "");
+        matches!(key(clean.split('#').next().unwrap_or("")).0.as_str(), "preup" | "postup" | "predown" | "postdown")
+    };
+    text.lines().filter(root).collect::<Vec<_>>().join("\n")
 }
 
-// owner-only before the first byte is written, including when the file already exists
+// owner-only, and atomic: a crash or a full disk leaves the previous file intact
 fn write_private(p: &Path, text: &str) -> std::io::Result<()> {
-    let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(p)?;
-    f.set_permissions(fs::Permissions::from_mode(0o600))?;
-    f.write_all(text.as_bytes())
+    let mut tmp = p.as_os_str().to_owned();
+    tmp.push(".wiregui-tmp");
+    let tmp = PathBuf::from(tmp);
+    let _ = fs::remove_file(&tmp); // a leftover or a planted link: create_new never follows it
+    let mut f = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+    let done = f.set_permissions(fs::Permissions::from_mode(0o600))
+        .and_then(|_| f.write_all(text.as_bytes()))
+        .and_then(|_| f.sync_all())
+        .and_then(|_| fs::rename(&tmp, p));
+    if done.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    done
+}
+
+fn conf_dialog() -> rfd::FileDialog {
+    rfd::FileDialog::new().add_filter("WireGuard Config", &["conf"])
 }
 
 // ---------- app ----------
@@ -154,6 +174,7 @@ struct App {
     stats: String,
     toast: Option<(String, bool, Instant)>,
     confirm_delete: bool,
+    confirm_hooks: Option<(String, String)>, // tunnel and its root commands, waiting for a yes
     qr: Option<qrcode::QrCode>,
     rx: Receiver<Msg>,
     tx: Sender<Msg>,
@@ -177,10 +198,11 @@ impl App {
         let dragon = theme::dragon(&ctx);
 
         // background poller: active tunnel + stats every 2s
-        let (ptx, pctx) = (tx.clone(), ctx.clone());
+        let (ptx, pctx, pdir) = (tx.clone(), ctx.clone(), dir.clone());
+        let mut sudo = true;
         thread::spawn(move || loop {
-            let a = active_tunnel();
-            let stats = if a.is_empty() { None } else { Some(wg_show(&a)) };
+            let a = active_tunnel(&pdir);
+            let stats = if a.is_empty() { None } else { Some(wg_show(&a, &mut sudo)) };
             let _ = ptx.send(Msg::Active(a));
             if let Some(s) = stats {
                 let _ = ptx.send(Msg::Stats(s));
@@ -193,7 +215,7 @@ impl App {
         let mut app = App {
             dir, tunnels: vec![], active: String::new(), page: Page::Home, loaded: None, name: String::new(),
             text: String::new(), orig_text: String::new(), hide: true, stats: String::new(), toast: None,
-            confirm_delete: false, qr: None, rx, tx, ctx, tray, quitting: false, busy: false, theme, dragon,
+            confirm_delete: false, confirm_hooks: None, qr: None, rx, tx, ctx, tray, quitting: false, busy: false, theme, dragon,
         };
         app.refresh();
         if sh("wg", &["--version"]).is_err() {
@@ -228,10 +250,6 @@ impl App {
         }
     }
 
-    fn write(&self, name: &str, text: &str) -> Result<(), String> {
-        write_private(&self.path(name), text).map_err(|e| e.to_string())
-    }
-
     fn check(&self, name: &str, text: &str, own: Option<&str>) -> Result<(), String> {
         valid_name(name)?;
         if text.trim().is_empty() {
@@ -243,21 +261,49 @@ impl App {
         Ok(())
     }
 
-    fn toggle(&mut self, name: String) {
+    // up, or about to be
+    fn locked(&self, name: &str) -> bool {
+        self.busy || self.active == name
+    }
+
+    // run a job off the UI thread and feed its message back
+    fn spawn(&self, f: impl FnOnce() -> Option<Msg> + Send + 'static) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        thread::spawn(move || {
+            if let Some(m) = f() {
+                let _ = tx.send(m);
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    // `approved` is the root commands the user has just accepted ("" for none)
+    fn toggle(&mut self, name: String, approved: &str) {
         if self.busy {
             return;
         }
         if !self.active.is_empty() && self.active != name {
             return self.notice("Another tunnel is already running, deactivate it first.", true);
         }
+        let (up, path) = (self.active != name, self.path(&name));
+        let root = match up.then(|| fs::read_to_string(&path)) {
+            Some(Ok(text)) => hooks(&text),
+            Some(Err(e)) => return self.notice(format!("Cannot check {name} for root commands, not activating: {e}"), true),
+            None => String::new(),
+        };
+        if !root.is_empty() && root != approved {
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.confirm_hooks = Some((name, root));
+            return;
+        }
         self.busy = true;
-        let (up, path, tx, ctx) = (self.active != name, self.path(&name), self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
+        self.toast = None;
+        self.spawn(move || {
             let r = wg_quick(up, &path.to_string_lossy());
-            let _ = tx.send(Msg::Toggled(r.map(|_| if up { name } else { String::new() }).map_err(|e| {
+            Some(Msg::Toggled(r.map(|_| if up { name } else { String::new() }).map_err(|e| {
                 if e.is_empty() { "Authentication cancelled or failed".into() } else { e }
-            })));
-            ctx.request_repaint();
+            })))
         });
     }
 
@@ -272,6 +318,7 @@ impl App {
     fn select(&mut self, p: Page) {
         self.page = p;
         self.confirm_delete = false;
+        self.toast = None;
     }
 
     fn load_page(&mut self) {
@@ -302,7 +349,7 @@ impl App {
                 }
             }
             Msg::Stats(s) => self.stats = s,
-            Msg::Toggle(n) => self.toggle(n),
+            Msg::Toggle(n) => self.toggle(n, ""),
             Msg::Toggled(r) => {
                 self.busy = false;
                 match r {
@@ -317,7 +364,7 @@ impl App {
             }
             Msg::Notice(m, e) => self.notice(m, e),
             Msg::Imported(n, t) => {
-                if has_hooks(&t) {
+                if !hooks(&t).is_empty() {
                     self.notice("Warning: this config runs commands as root (PreUp/PostUp/PreDown/PostDown). Check them before activating.", true);
                 }
                 self.page = Page::New;
@@ -336,36 +383,24 @@ impl App {
         }
     }
 
-    fn spawn_dialog(&self, f: impl FnOnce() -> Msg + Send + 'static) {
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
-            let _ = tx.send(f());
-            ctx.request_repaint();
-        });
-    }
-
     fn import(&self) {
-        self.spawn_dialog(|| {
-            let Some(f) = rfd::FileDialog::new().add_filter("WireGuard Config", &["conf"]).pick_file() else {
-                return Msg::Notice(String::new(), false);
-            };
-            match fs::read_to_string(&f) {
+        self.spawn(|| {
+            let f = conf_dialog().pick_file()?;
+            Some(match fs::read_to_string(&f) {
                 Ok(t) => Msg::Imported(f.file_stem().unwrap_or_default().to_string_lossy().into(), t),
                 Err(e) => Msg::Notice(format!("Could not read file: {e}"), true),
-            }
+            })
         });
     }
 
     fn export(&self) {
         let (name, text) = (self.name.clone(), self.text.clone());
-        self.spawn_dialog(move || {
-            let Some(f) = rfd::FileDialog::new().set_file_name(format!("{name}.conf")).add_filter("WireGuard Config", &["conf"]).save_file() else {
-                return Msg::Notice(String::new(), false);
-            };
-            match write_private(&f, &text) {
+        self.spawn(move || {
+            let f = conf_dialog().set_file_name(format!("{name}.conf")).save_file()?;
+            Some(match write_private(&f, &text) {
                 Ok(_) => Msg::Notice(format!("Exported to {}", f.display()), false),
                 Err(e) => Msg::Notice(format!("Export failed: {e}"), true),
-            }
+            })
         });
     }
 
@@ -437,30 +472,26 @@ impl App {
         let h = (ui.available_height() - 180.0).max(120.0);
         egui::ScrollArea::vertical().max_height(h).show(ui, |ui| {
             let w = ui.available_width();
-            if !is_new && self.hide {
-                let mut masked = mask_secrets(&self.text);
-                ui.add_sized([w, h], egui::TextEdit::multiline(&mut masked).font(egui::TextStyle::Monospace).interactive(false));
-            } else {
-                ui.add_sized([w, h], egui::TextEdit::multiline(&mut self.text).font(egui::TextStyle::Monospace));
-            }
+            let hidden = !is_new && self.hide;
+            let mut masked = if hidden { mask_secrets(&self.text) } else { String::new() };
+            let text = if hidden { &mut masked } else { &mut self.text };
+            ui.add_sized([w, h], egui::TextEdit::multiline(text).font(egui::TextStyle::Monospace).interactive(!hidden));
         });
-        if let Some(n) = &existing {
-            if *n == self.active {
-                self.stats_box(ui);
-            }
+        if existing.as_ref() == Some(&self.active) {
+            self.stats_box(ui);
         }
         ui.add_space(8.0);
         let p = self.theme.palette();
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let dirty = self.name != existing.clone().unwrap_or_default() || self.text != self.orig_text;
-                if ui.add_enabled(is_new && !self.name.is_empty() && !self.text.is_empty() || !is_new && dirty, egui::Button::new(RichText::new("Save").color(p.green)).fill(p.green.gamma_multiply(0.16)).corner_radius(self.pill())).clicked() {
+                if ui.add_enabled(is_new && !self.name.is_empty() && !self.text.is_empty() || !is_new && dirty, self.filled("Save", p.green, p.green.gamma_multiply(0.16))).clicked() {
                     self.save(existing.clone());
                 }
                 if let Some(n) = &existing {
                     let label = if *n == self.active { "Deactivate" } else { "Activate" };
-                    if ui.add_enabled(!self.busy, egui::Button::new(RichText::new(label).color(p.ink_text)).fill(p.ink).corner_radius(self.pill())).clicked() {
-                        self.toggle(n.clone());
+                    if ui.add_enabled(!self.busy, self.filled(label, p.ink_text, p.ink)).clicked() {
+                        self.toggle(n.clone(), "");
                     }
                 }
                 if ui.button("Cancel").clicked() {
@@ -477,6 +508,10 @@ impl App {
         r
     }
 
+    fn filled(&self, label: &str, text: Color32, fill: Color32) -> egui::Button<'static> {
+        egui::Button::new(RichText::new(label).color(text)).fill(fill).corner_radius(self.pill())
+    }
+
     fn pill(&self) -> u8 {
         if self.theme.classic { 4 } else { 255 }
     }
@@ -484,8 +519,12 @@ impl App {
     fn stats_box(&self, ui: &mut egui::Ui) {
         ui.group(|ui| {
             ui.label(RichText::new("LIVE STATS").small().strong());
+            let mut ours = true;
             for l in self.stats.lines().map(str::trim) {
-                if ["endpoint:", "allowed ips:", "latest handshake:", "transfer:", "Stats unavailable"].iter().any(|k| l.starts_with(k)) {
+                if let Some(i) = l.strip_prefix("interface: ") {
+                    ours = cfg!(target_os = "macos") || i == self.active;
+                }
+                if ours && ["endpoint:", "allowed ips:", "latest handshake:", "transfer:", "Stats unavailable"].iter().any(|k| l.starts_with(k)) {
                     ui.label(RichText::new(l).monospace().small());
                 }
             }
@@ -508,15 +547,13 @@ impl App {
         if let Err(e) = self.check(&self.name, &self.text, own) {
             return self.notice(e, true);
         }
-        if let Some(o) = own {
-            if self.active == o {
-                return self.notice("Stop the tunnel before updating", true);
-            }
+        if own.is_some_and(|o| self.locked(o)) {
+            return self.notice("Stop the tunnel before updating", true);
         }
-        if let Err(e) = self.write(&self.name, &self.text) {
-            return self.notice(e, true);
+        if let Err(e) = write_private(&self.path(&self.name), &self.text) {
+            return self.notice(e.to_string(), true);
         }
-        if let Some(o) = own.filter(|o| *o != self.name) {
+        if let Some(o) = own.filter(|o| *o != self.name && !(cfg!(target_os = "macos") && o.eq_ignore_ascii_case(&self.name))) {
             let _ = fs::remove_file(self.path(o));
         }
         let n = self.name.clone();
@@ -527,7 +564,7 @@ impl App {
     }
 
     fn delete(&mut self, name: &str) {
-        if self.active == name {
+        if self.locked(name) {
             self.confirm_delete = false;
             return self.notice("Stop the tunnel before deleting", true);
         }
@@ -562,7 +599,7 @@ impl eframe::App for App {
         let side = if self.theme.classic { glass.inner_margin(12) } else { glass.inner_margin(14).outer_margin(12).corner_radius(22) };
 
         egui::Panel::left("side").exact_size(if self.theme.classic { 250.0 } else { 270.0 }).resizable(false).show_separator_line(false).frame(side).show(ui, |ui| {
-            let new = egui::Button::new(RichText::new("New Tunnel").color(p.ink_text)).fill(p.ink).corner_radius(self.pill());
+            let new = self.filled("New Tunnel", p.ink_text, p.ink);
             let r = ui.add_sized([ui.available_width(), 32.0], new);
             icons::paint(ui.painter(), egui::pos2(r.rect.left() + 20.0, r.rect.center().y), Icon::Plus, p.ink_text);
             if r.clicked() {
@@ -608,9 +645,10 @@ impl eframe::App for App {
 
         let bare = egui::Frame::new().inner_margin(12);
         egui::Panel::bottom("toast").show_separator_line(false).frame(bare).show(ui, |ui| {
-            if let Some((m, err, t)) = &self.toast {
-                if t.elapsed() < Duration::from_secs(5) {
-                    ui.colored_label(if *err { p.red } else { p.text }, m);
+            // errors stay until the next action, the rest fades after 5 s
+            if let Some((m, err, _)) = self.toast.as_ref().filter(|(_, err, t)| *err || t.elapsed() < Duration::from_secs(5)) {
+                ui.colored_label(if *err { p.red } else { p.text }, m);
+                if !*err {
                     ctx.request_repaint_after(Duration::from_secs(1));
                 }
             }
@@ -629,6 +667,22 @@ impl eframe::App for App {
                 glass.inner_margin(24).corner_radius(if self.theme.classic { 4 } else { 22 }).show(ui, |ui| self.form(ui, existing));
             });
         });
+
+        if let Some((name, root)) = self.confirm_hooks.clone() {
+            egui::Window::new("Run commands as administrator?").collapsible(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(&ctx, |ui| {
+                ui.label(format!("Activating {name} will run:"));
+                egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| ui.monospace(&root));
+                ui.horizontal(|ui| {
+                    if ui.button("Activate anyway").clicked() {
+                        self.confirm_hooks = None;
+                        self.toggle(name, &root);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        self.confirm_hooks = None;
+                    }
+                });
+            });
+        }
 
         let mut open = self.qr.is_some();
         if let Some(q) = &self.qr {
@@ -674,9 +728,12 @@ mod tests {
     }
 
     #[test]
-    fn hooks() {
-        assert!(has_hooks("[Interface]\n postUP = id"));
-        assert!(!has_hooks("[Interface]\n# PostUp = id\nAddress = 10.0.0.2/32"));
+    fn root_commands() {
+        assert_eq!(hooks("[Interface]\n postUP = id"), " postUP = id");
+        for sneaky in ["PostUp # = id", "PostUp#x=id", "Post\0Up = id"] {
+            assert_eq!(hooks(sneaky), sneaky);
+        }
+        assert!(hooks("[Interface]\n# PostUp = id\nAddress = 10.0.0.2/32").is_empty());
     }
 
     #[test]
@@ -687,7 +744,23 @@ mod tests {
         write_private(&p, "new").unwrap();
         assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(fs::read_to_string(&p).unwrap(), "new");
+        // a write that cannot complete must not touch the previous content
+        let tmp = PathBuf::from(format!("{}.wiregui-tmp", p.display()));
+        fs::create_dir(&tmp).unwrap();
+        assert!(write_private(&p, "lost").is_err());
+        assert_eq!(fs::read_to_string(&p).unwrap(), "new");
+        fs::remove_dir(tmp).unwrap();
         fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn only_our_tunnels_are_active() {
+        let d = std::env::temp_dir().join(format!("wiregui-ours-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("mine.conf"), "").unwrap();
+        assert_eq!(ours(&d, ["other", "mine"].map(String::from).into_iter()), "mine");
+        assert_eq!(ours(&d, ["other"].map(String::from).into_iter()), "");
+        fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

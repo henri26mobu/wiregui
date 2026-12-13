@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.1.2] - 2026-12-13
+### Fixed
+- Saving a tunnel can no longer destroy the previous file.
+- A tunnel cannot be deleted or edited while it is being toggled.
+- A refused `sudo wg show` is not retried every 2 seconds.
+- WireGuard interfaces not managed by the app are ignored.
+- Error messages stay until the next action.
+
+### Changed
+- Activating a tunnel that runs commands as root asks for confirmation.
+
 ## [2.1.1] - 2026-12-13
 ### Changed
 - Buttons use drawn line icons instead of emojis.

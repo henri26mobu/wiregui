@@ -18,7 +18,7 @@ Fork of [Devsfy/wiregui](https://github.com/Devsfy/wiregui). Version 2.0.0 is a 
 - Export as `.conf`, or as a QR code for a phone
 - Live stats of the active tunnel (optional, see below)
 
-Tunnels are stored in `~/.config/wiregui/configurations`, as before. Prebuilt Linux and macOS archives are on the Releases page (macOS untested). The packages on the Releases page up to 1.8.6 are the old Electron app.
+Tunnels are stored in `~/.config/wiregui/configurations`, as before. The Releases page has `.deb`, `.rpm` and AppImage packages for Linux and `.dmg` images for macOS (untested). Releases up to 1.8.6 are the old Electron app.
 
 ## Arch Linux
 

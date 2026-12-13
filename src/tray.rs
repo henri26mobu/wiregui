@@ -46,14 +46,14 @@ mod imp {
         }
         fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
             use ksni::menu::{MenuItem, StandardItem};
-            let item = |label: String, m: fn() -> Msg| -> MenuItem<Self> {
+            fn item(label: String, m: impl Fn() -> Msg + Send + 'static) -> MenuItem<Tray> {
                 StandardItem { label, activate: Box::new(move |t: &mut Tray| t.send(m())), ..Default::default() }.into()
-            };
+            }
             let mut v = vec![item("Open Wire GUI".into(), || Msg::Show), MenuItem::Separator];
             for n in &self.tunnels {
                 let label = if *n == self.active { format!("{n} (active)") } else { n.clone() };
                 let n = n.clone();
-                v.push(StandardItem { label, activate: Box::new(move |t: &mut Tray| t.send(Msg::Toggle(n.clone()))), ..Default::default() }.into());
+                v.push(item(label, move || Msg::Toggle(n.clone())));
             }
             v.push(MenuItem::Separator);
             v.push(item("Quit".into(), || Msg::Quit));
