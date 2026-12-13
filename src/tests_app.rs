@@ -70,6 +70,7 @@ fn unreadable_config_is_not_activated() {
 }
 
 #[test]
+#[cfg(target_os = "linux")] // macOS names interfaces utunN, stats are not filtered there
 fn stats_show_only_the_active_tunnel() {
     let mut a = app("stats");
     a.active = "vpn".into();
