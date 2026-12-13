@@ -1,8 +1,10 @@
 // WireGUI in Rust: same config dir and polkit rule as the Electron version.
 // Unix only: Linux (pkexec, ksni tray) and macOS (osascript, no tray yet).
 use eframe::egui::{self, Color32, RichText};
+mod icons;
 mod theme;
 mod tray;
+use icons::Icon;
 use theme::Theme;
 use std::{
     fs,
@@ -395,16 +397,17 @@ impl App {
                         self.import();
                     }
                 } else {
-                    if ui.button("🗑").on_hover_text("Delete").clicked() {
+                    if self.icon_button(ui, Icon::Trash, self.theme.palette().red, "Delete").clicked() {
                         self.confirm_delete = true;
                     }
-                    if ui.button("QR").on_hover_text("QR code").clicked() {
+                    if self.icon_button(ui, Icon::Qr, self.theme.palette().text, "QR code").clicked() {
                         self.show_qr(existing.as_deref().unwrap());
                     }
-                    if ui.button(if self.hide { "👁" } else { "🙈" }).on_hover_text("Show/hide secrets").clicked() {
+                    let (eye, hint) = if self.hide { (Icon::Eye, "Show secrets") } else { (Icon::EyeOff, "Hide secrets") };
+                    if self.icon_button(ui, eye, self.theme.palette().text, hint).clicked() {
                         self.hide = !self.hide;
                     }
-                    if ui.button("⬇").on_hover_text("Export .conf").clicked() {
+                    if self.icon_button(ui, Icon::Download, self.theme.palette().text, "Export .conf").clicked() {
                         self.export();
                     }
                 }
@@ -428,7 +431,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label("Interface:");
             if !is_new && self.hide {
-                ui.weak("🔒 Keys are hidden");
+                ui.weak("Keys are hidden");
             }
         });
         let h = (ui.available_height() - 180.0).max(120.0);
@@ -465,6 +468,13 @@ impl App {
                 }
             });
         });
+    }
+
+    // square button holding a drawn icon (the emoji font renders poorly)
+    fn icon_button(&self, ui: &mut egui::Ui, icon: Icon, color: Color32, hint: &str) -> egui::Response {
+        let r = ui.add(egui::Button::new("").min_size(egui::vec2(30.0, 30.0)).corner_radius(self.pill())).on_hover_text(hint);
+        icons::paint(ui.painter(), r.rect.center(), icon, color);
+        r
     }
 
     fn pill(&self) -> u8 {
@@ -552,8 +562,10 @@ impl eframe::App for App {
         let side = if self.theme.classic { glass.inner_margin(12) } else { glass.inner_margin(14).outer_margin(12).corner_radius(22) };
 
         egui::Panel::left("side").exact_size(if self.theme.classic { 250.0 } else { 270.0 }).resizable(false).show_separator_line(false).frame(side).show(ui, |ui| {
-            let new = egui::Button::new(RichText::new("➕  New Tunnel").color(p.ink_text)).fill(p.ink).corner_radius(self.pill());
-            if ui.add_sized([ui.available_width(), 32.0], new).clicked() {
+            let new = egui::Button::new(RichText::new("New Tunnel").color(p.ink_text)).fill(p.ink).corner_radius(self.pill());
+            let r = ui.add_sized([ui.available_width(), 32.0], new);
+            icons::paint(ui.painter(), egui::pos2(r.rect.left() + 20.0, r.rect.center().y), Icon::Plus, p.ink_text);
+            if r.clicked() {
                 self.select(Page::New);
             }
             ui.add_space(20.0);
@@ -579,10 +591,11 @@ impl eframe::App for App {
                     ui.label(RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).small().color(p.weak));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let mut t = self.theme;
-                        if ui.button("🎨").on_hover_text(if t.classic { "Thème verre" } else { "Thème classique" }).clicked() {
+                        if self.icon_button(ui, Icon::Layers, p.text, if t.classic { "Thème verre" } else { "Thème classique" }).clicked() {
                             t.classic = !t.classic;
                         }
-                        if ui.button(if t.light { "🌙" } else { "☀" }).on_hover_text(if t.light { "Mode sombre" } else { "Mode clair" }).clicked() {
+                        let (mode, hint) = if t.light { (Icon::Moon, "Mode sombre") } else { (Icon::Sun, "Mode clair") };
+                        if self.icon_button(ui, mode, p.text, hint).clicked() {
                             t.light = !t.light;
                         }
                         if t != self.theme {
