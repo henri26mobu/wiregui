@@ -5,51 +5,78 @@ on:
     branches: [master]
     tags: ['v*']
   pull_request:
+  # rebuild the assets of an existing tag without moving it
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag (e.g. v2.1.0)
+        required: true
 
 permissions:
   contents: write
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  RELEASE: ${{ startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' }}
 
 jobs:
   build:
     strategy:
       matrix:
         include:
-          - { os: ubuntu-22.04, name: linux-x64 }
-          - { os: macos-15-intel, name: macos-x64 }
-          - { os: macos-latest, name: macos-arm64 }
+          - { os: ubuntu-22.04, name: linux }
+          - { os: macos-15-intel, name: x64 }
+          - { os: macos-latest, name: arm64 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Tag must match Cargo.toml
-        if: startsWith(github.ref, 'refs/tags/')
-        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          path: app
       - run: rustup update stable --no-self-update && rustup default stable
       - run: cargo test --release --locked
+        working-directory: app
       - run: cargo build --release --locked
+        working-directory: app
+      - name: Tag must match Cargo.toml
+        if: env.RELEASE == 'true'
+        working-directory: app
+        run: grep -qx "version = \"${TAG#v}\"" Cargo.toml
       - name: Package
-        if: startsWith(github.ref, 'refs/tags/')
+        if: env.RELEASE == 'true'
+        working-directory: app
+        run: ../packaging/package.sh ${{ matrix.name }} "${TAG#v}"
+      - name: Check the Linux packages install
+        if: env.RELEASE == 'true' && matrix.name == 'linux'
+        working-directory: app/dist
         run: |
-          d=wiregui-$GITHUB_REF_NAME-${{ matrix.name }}
-          mkdir -p $d/polkit
-          cp target/release/wiregui-rs $d/wiregui
-          cp README.md README-FR.md LICENSE.md $d/
-          cp polkit/*.policy $d/polkit/
-          tar czf $d.tar.gz $d
+          sudo apt-get update && sudo apt-get install -y ./*.deb
+          test -f /usr/share/polkit-1/actions/org.wiregui.toggle.policy
+          rpm -qlp ./*.rpm
       - uses: actions/upload-artifact@v4
-        if: startsWith(github.ref, 'refs/tags/')
+        if: env.RELEASE == 'true'
         with:
           name: ${{ matrix.name }}
-          path: wiregui-*.tar.gz
+          path: app/dist/*
 
   publish:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/download-artifact@v4
         with:
+          path: new
           merge-multiple: true
-      - run: sha256sum wiregui-*.tar.gz > SHA256SUMS
-      - run: gh release create "$GITHUB_REF_NAME" wiregui-*.tar.gz SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "WireGUI $GITHUB_REF_NAME" --generate-notes
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Publish (checksums cover everything on the release)
+        run: |
+          mkdir all
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "WireGUI $TAG" --generate-notes
+          gh release download "$TAG" -D all || true
+          cp new/* all/
+          (cd all && rm -f SHA256SUMS && sha256sum * > ../SHA256SUMS)
+          gh release upload "$TAG" new/* SHA256SUMS --clobber
