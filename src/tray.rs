@@ -7,7 +7,14 @@ mod imp {
     use std::sync::mpsc::Sender;
 
     fn icon(active: bool) -> ksni::Icon {
-        let (w, c) = (32i32, if active { [255, 0xFF, 0x6C, 0x0E] } else { [255, 0x88, 0x88, 0x88] });
+        let (w, c) = (
+            32i32,
+            if active {
+                [255, 0xFF, 0x6C, 0x0E]
+            } else {
+                [255, 0x88, 0x88, 0x88]
+            },
+        );
         let mut data = Vec::new();
         for y in 0..w {
             for x in 0..w {
@@ -15,7 +22,11 @@ mod imp {
                 data.extend(if inside { c } else { [0; 4] }); // ARGB32
             }
         }
-        ksni::Icon { width: w, height: w, data }
+        ksni::Icon {
+            width: w,
+            height: w,
+            data,
+        }
     }
 
     // ---------- tray ----------
@@ -47,11 +58,23 @@ mod imp {
         fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
             use ksni::menu::{MenuItem, StandardItem};
             fn item(label: String, m: impl Fn() -> Msg + Send + 'static) -> MenuItem<Tray> {
-                StandardItem { label, activate: Box::new(move |t: &mut Tray| t.send(m())), ..Default::default() }.into()
+                StandardItem {
+                    label,
+                    activate: Box::new(move |t: &mut Tray| t.send(m())),
+                    ..Default::default()
+                }
+                .into()
             }
-            let mut v = vec![item("Open Wire GUI".into(), || Msg::Show), MenuItem::Separator];
+            let mut v = vec![
+                item("Open Wire GUI".into(), || Msg::Show),
+                MenuItem::Separator,
+            ];
             for n in &self.tunnels {
-                let label = if *n == self.active { format!("{n} (active)") } else { n.clone() };
+                let label = if *n == self.active {
+                    format!("{n} (active)")
+                } else {
+                    n.clone()
+                };
                 let n = n.clone();
                 v.push(item(label, move || Msg::Toggle(n.clone())));
             }
@@ -73,7 +96,15 @@ mod imp {
     }
 
     pub fn spawn(tx: Sender<Msg>, ctx: egui::Context) -> Option<Handle> {
-        Tray { tunnels: vec![], active: String::new(), tx, ctx }.spawn().ok().map(Handle)
+        Tray {
+            tunnels: vec![],
+            active: String::new(),
+            tx,
+            ctx,
+        }
+        .spawn()
+        .ok()
+        .map(Handle)
     }
 }
 
@@ -94,4 +125,4 @@ mod imp {
     }
 }
 
-pub use imp::{spawn, Handle};
+pub use imp::{Handle, spawn};

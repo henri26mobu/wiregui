@@ -18,10 +18,12 @@ pub enum Icon {
 
 // points of an arc from angle a0 to a1 (radians, y axis pointing down)
 fn arc(c: Pos2, r: f32, a0: f32, a1: f32, n: usize) -> Vec<Pos2> {
-    (0..=n).map(|i| {
-        let a = a0 + (a1 - a0) * i as f32 / n as f32;
-        c + vec2(a.cos(), a.sin()) * r
-    }).collect()
+    (0..=n)
+        .map(|i| {
+            let a = a0 + (a1 - a0) * i as f32 / n as f32;
+            c + vec2(a.cos(), a.sin()) * r
+        })
+        .collect()
 }
 
 pub fn paint(p: &egui::Painter, c: Pos2, icon: Icon, color: Color32) {
@@ -40,18 +42,30 @@ pub fn paint(p: &egui::Painter, c: Pos2, icon: Icon, color: Color32) {
         }
         Icon::Trash => {
             line(vec![at(-6.0, -4.5), at(6.0, -4.5)]);
-            line(vec![at(-2.5, -4.5), at(-2.0, -6.5), at(2.0, -6.5), at(2.5, -4.5)]);
-            line(vec![at(-4.8, -4.5), at(-4.0, 6.5), at(4.0, 6.5), at(4.8, -4.5)]);
+            line(vec![
+                at(-2.5, -4.5),
+                at(-2.0, -6.5),
+                at(2.0, -6.5),
+                at(2.5, -4.5),
+            ]);
+            line(vec![
+                at(-4.8, -4.5),
+                at(-4.0, 6.5),
+                at(4.0, 6.5),
+                at(4.8, -4.5),
+            ]);
             line(vec![at(-1.5, -2.0), at(-1.3, 4.0)]);
             line(vec![at(1.5, -2.0), at(1.3, 4.0)]);
         }
         Icon::Eye | Icon::EyeOff => {
             // almond: two parabolas meeting at the corners
             let n = 16;
-            let mut pts: Vec<Pos2> = (0..=n).map(|i| {
-                let x = -7.0 + 14.0 * i as f32 / n as f32;
-                at(x, -4.5 * (1.0 - (x / 7.0).powi(2)))
-            }).collect();
+            let mut pts: Vec<Pos2> = (0..=n)
+                .map(|i| {
+                    let x = -7.0 + 14.0 * i as f32 / n as f32;
+                    at(x, -4.5 * (1.0 - (x / 7.0).powi(2)))
+                })
+                .collect();
             pts.extend((1..n).rev().map(|i| {
                 let x = -7.0 + 14.0 * i as f32 / n as f32;
                 at(x, 4.5 * (1.0 - (x / 7.0).powi(2)))
@@ -65,13 +79,27 @@ pub fn paint(p: &egui::Painter, c: Pos2, icon: Icon, color: Color32) {
         Icon::Download => {
             line(vec![at(0.0, -6.5), at(0.0, 2.5)]);
             line(vec![at(-3.5, -1.0), at(0.0, 2.5), at(3.5, -1.0)]);
-            line(vec![at(-6.0, 3.5), at(-6.0, 6.5), at(6.0, 6.5), at(6.0, 3.5)]);
+            line(vec![
+                at(-6.0, 3.5),
+                at(-6.0, 6.5),
+                at(6.0, 6.5),
+                at(6.0, 3.5),
+            ]);
         }
         Icon::Qr => {
             // three finder squares and a few modules
             for (x, y) in [(-6.0, -6.0), (1.5, -6.0), (-6.0, 1.5)] {
-                closed(vec![at(x, y), at(x + 4.5, y), at(x + 4.5, y + 4.5), at(x, y + 4.5)]);
-                p.rect_filled(Rect::from_center_size(at(x + 2.25, y + 2.25), vec2(1.6, 1.6)), 0.0, color);
+                closed(vec![
+                    at(x, y),
+                    at(x + 4.5, y),
+                    at(x + 4.5, y + 4.5),
+                    at(x, y + 4.5),
+                ]);
+                p.rect_filled(
+                    Rect::from_center_size(at(x + 2.25, y + 2.25), vec2(1.6, 1.6)),
+                    0.0,
+                    color,
+                );
             }
             for (x, y) in [(2.5, 2.5), (5.2, 2.5), (5.2, 5.2), (2.5, 5.2)] {
                 if (x, y) != (5.2, 2.5) {
@@ -94,12 +122,21 @@ pub fn paint(p: &egui::Painter, c: Pos2, icon: Icon, color: Color32) {
             let outer = (-d / (2.0 * r)).acos();
             let inner = (d / (2.0 * r)).acos();
             let mut pts = arc(c, r, toward - outer, toward + outer, 24);
-            pts.extend(arc(c + v, r, toward + inner, toward - inner, 12).into_iter().skip(1));
+            pts.extend(
+                arc(c + v, r, toward + inner, toward - inner, 12)
+                    .into_iter()
+                    .skip(1),
+            );
             pts.pop();
             closed(pts);
         }
         Icon::Layers => {
-            closed(vec![at(0.0, -6.0), at(7.0, -2.5), at(0.0, 1.0), at(-7.0, -2.5)]);
+            closed(vec![
+                at(0.0, -6.0),
+                at(7.0, -2.5),
+                at(0.0, 1.0),
+                at(-7.0, -2.5),
+            ]);
             line(vec![at(-7.0, 1.5), at(0.0, 5.0), at(7.0, 1.5)]);
         }
     }

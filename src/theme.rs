@@ -29,26 +29,53 @@ const fn rgb(c: u32) -> Color32 {
 
 impl Theme {
     pub fn parse(s: &str) -> Self {
-        Theme { classic: s.contains("classique"), light: s.contains("light") }
+        Theme {
+            classic: s.contains("classique"),
+            light: s.contains("light"),
+        }
     }
 
     pub fn serialize(self) -> String {
-        format!("{} {}", if self.classic { "classique" } else { "verre" }, if self.light { "light" } else { "dark" })
+        format!(
+            "{} {}",
+            if self.classic { "classique" } else { "verre" },
+            if self.light { "light" } else { "dark" }
+        )
     }
 
     pub fn palette(self) -> Palette {
         // shortcut: egui has no backdrop blur, the glass is approximated with flat translucent-looking fills.
         let mut p = if self.light {
             Palette {
-                bg_top: rgb(0xEEF0F5), bg_bottom: rgb(0xE4E5EA), panel: rgb(0xFBFBFD), line: rgb(0xD6D7DE),
-                inset: rgb(0xEFEFF3), hover: rgb(0xE5E5EB), text: rgb(0x1D1D1F), weak: rgb(0x6E6E76),
-                ink: rgb(0x1D1D1F), ink_text: rgb(0xF5F5F7), red: rgb(0xC9302C), green: rgb(0x1B8A34), radius: 12,
+                bg_top: rgb(0xEEF0F5),
+                bg_bottom: rgb(0xE4E5EA),
+                panel: rgb(0xFBFBFD),
+                line: rgb(0xD6D7DE),
+                inset: rgb(0xEFEFF3),
+                hover: rgb(0xE5E5EB),
+                text: rgb(0x1D1D1F),
+                weak: rgb(0x6E6E76),
+                ink: rgb(0x1D1D1F),
+                ink_text: rgb(0xF5F5F7),
+                red: rgb(0xC9302C),
+                green: rgb(0x1B8A34),
+                radius: 12,
             }
         } else {
             Palette {
-                bg_top: rgb(0x111216), bg_bottom: rgb(0x0A0B0D), panel: rgb(0x1C1D22), line: rgb(0x2E2F35),
-                inset: rgb(0x121317), hover: rgb(0x2B2C32), text: rgb(0xF5F5F7), weak: rgb(0x8A8A91),
-                ink: rgb(0xF5F5F7), ink_text: rgb(0x1D1D1F), red: rgb(0xFF6961), green: rgb(0x32D74B), radius: 12,
+                bg_top: rgb(0x111216),
+                bg_bottom: rgb(0x0A0B0D),
+                panel: rgb(0x1C1D22),
+                line: rgb(0x2E2F35),
+                inset: rgb(0x121317),
+                hover: rgb(0x2B2C32),
+                text: rgb(0xF5F5F7),
+                weak: rgb(0x8A8A91),
+                ink: rgb(0xF5F5F7),
+                ink_text: rgb(0x1D1D1F),
+                red: rgb(0xFF6961),
+                green: rgb(0x32D74B),
+                radius: 12,
             }
         };
         if self.classic {
@@ -65,8 +92,16 @@ impl Theme {
 
     pub fn apply(self, ctx: &egui::Context) {
         let p = self.palette();
-        ctx.set_theme(if self.light { egui::Theme::Light } else { egui::Theme::Dark });
-        let mut v = if self.light { egui::Visuals::light() } else { egui::Visuals::dark() };
+        ctx.set_theme(if self.light {
+            egui::Theme::Light
+        } else {
+            egui::Theme::Dark
+        });
+        let mut v = if self.light {
+            egui::Visuals::light()
+        } else {
+            egui::Visuals::dark()
+        };
         v.panel_fill = p.bg_bottom;
         v.window_fill = p.panel;
         v.window_stroke = Stroke::new(1.0, p.line);
@@ -75,7 +110,13 @@ impl Theme {
         v.weak_text_color = Some(p.weak);
         v.selection.bg_fill = p.hover;
         v.selection.stroke = Stroke::new(1.0, p.text);
-        for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        for w in [
+            &mut v.widgets.noninteractive,
+            &mut v.widgets.inactive,
+            &mut v.widgets.hovered,
+            &mut v.widgets.active,
+            &mut v.widgets.open,
+        ] {
             w.corner_radius = CornerRadius::same(p.radius);
             w.fg_stroke.color = p.text;
         }

@@ -10,10 +10,28 @@ fn app(test: &str) -> App {
     fs::create_dir_all(&dir).unwrap();
     let (tx, rx) = channel();
     let mut a = App {
-        dir, tunnels: vec![], active: String::new(), page: Page::Home, loaded: None, name: String::new(),
-        text: String::new(), orig_text: String::new(), hide: true, stats: String::new(), toast: None,
-        confirm_delete: false, confirm_hooks: None, qr: None, rx, tx, ctx: egui::Context::default(), tray: None,
-        quitting: false, busy: false, theme: Theme::default(), dragon: None,
+        dir,
+        tunnels: vec![],
+        active: String::new(),
+        page: Page::Home,
+        loaded: None,
+        name: String::new(),
+        text: String::new(),
+        orig_text: String::new(),
+        hide: true,
+        stats: String::new(),
+        toast: None,
+        confirm_delete: false,
+        confirm_hooks: None,
+        qr: None,
+        rx,
+        tx,
+        ctx: egui::Context::default(),
+        tray: None,
+        quitting: false,
+        busy: false,
+        theme: Theme::default(),
+        dragon: None,
     };
     write_private(&a.path("vpn"), HOOKED).unwrap();
     a.refresh();
@@ -37,10 +55,15 @@ fn screen(a: &mut App) -> String {
     let mut out = String::new();
     for _ in 0..2 {
         let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 700.0),
+            )),
             ..Default::default()
         };
-        let mut full = ctx.run_ui(input, |ui| eframe::App::ui(a, ui, &mut eframe::Frame::_new_kittest()));
+        let mut full = ctx.run_ui(input, |ui| {
+            eframe::App::ui(a, ui, &mut eframe::Frame::_new_kittest())
+        });
         out.clear();
         full.shapes.iter().for_each(|c| texts(&c.shape, &mut out));
         full.textures_delta.clear(); // no GPU to upload them to
@@ -58,7 +81,10 @@ fn root_commands_need_a_yes() {
     a.toggle("vpn".into(), "PostUp = something else");
     assert!(a.confirm_hooks.is_some() && !a.busy);
     let s = screen(&mut a);
-    assert!(s.contains("Activate anyway") && s.contains("PostUp = id"), "{s}");
+    assert!(
+        s.contains("Activate anyway") && s.contains("PostUp = id"),
+        "{s}"
+    );
 }
 
 #[test]
@@ -74,7 +100,8 @@ fn unreadable_config_is_not_activated() {
 fn stats_show_only_the_active_tunnel() {
     let mut a = app("stats");
     a.active = "vpn".into();
-    a.stats = "interface: wg0\n  endpoint: 192.0.2.9:1\ninterface: vpn\n  endpoint: 192.0.2.1:2".into();
+    a.stats =
+        "interface: wg0\n  endpoint: 192.0.2.9:1\ninterface: vpn\n  endpoint: 192.0.2.1:2".into();
     a.select(Page::Tunnel("vpn".into()));
     let s = screen(&mut a);
     assert!(s.contains("192.0.2.1:2") && !s.contains("192.0.2.9"), "{s}");
@@ -101,7 +128,10 @@ fn save_rename_delete() {
     (a.name, a.text) = ("other".into(), "[Interface]".into());
     a.save(Some("vpn".into()));
     assert_eq!(a.tunnels, ["other"]);
-    assert_eq!(fs::metadata(a.path("other")).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(
+        fs::metadata(a.path("other")).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
     a.save(None);
     assert!(error(&a).contains("already exists"));
     a.name = "../escape".into();
